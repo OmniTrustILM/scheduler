@@ -16,6 +16,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(MockitoExtension.class)
@@ -126,12 +127,38 @@ class JmsConfigurationTest {
     void connectionFactory_serviceBusWithAad_setsJwtUsername() {
         MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
                 "amqps://sb.servicebus.windows.net", null, null, null, null, null, "exchange", null,
-                new MessagingProperties.AadAuth("tenant", "client", "secret"), null);
+                new MessagingProperties.AadAuth(null, "tenant", "client", "secret"), null);
 
         ConnectionFactory factory = jmsConfiguration.connectionFactory(props);
 
         JmsConnectionFactory jmsFactory = (JmsConnectionFactory) factory;
         assertEquals("$jwt", jmsFactory.getUsername());
+    }
+
+    @Test
+    void connectionFactory_serviceBusWithManagedIdentityAndNoSas_setsJwtUsername() {
+        MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+                "amqps://sb.servicebus.windows.net", null, null, null, null, null, "exchange", null,
+                new MessagingProperties.AadAuth(MessagingProperties.CredentialType.MANAGED_IDENTITY, null, null, null),
+                null);
+
+        JmsConnectionFactory factory = (JmsConnectionFactory) jmsConfiguration.connectionFactory(props);
+
+        assertEquals("$jwt", factory.getUsername());
+    }
+
+    @Test
+    void connectionFactory_serviceBusClientSecretTypeWithoutSecret_failsNamingSecretVariable() {
+        MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+                "amqps://sb.servicebus.windows.net", null, null, null, null, null, "exchange", null,
+                new MessagingProperties.AadAuth(MessagingProperties.CredentialType.CLIENT_SECRET, "tenant", "client",
+                        null),
+                null);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> jmsConfiguration.connectionFactory(props));
+
+        assertTrue(exception.getMessage().contains("BROKER_AZURE_CLIENT_SECRET"), exception.getMessage());
     }
 
     // --- producerConnectionFactory (pool) ---
