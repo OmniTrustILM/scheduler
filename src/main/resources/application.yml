@@ -20,6 +20,7 @@ spring:
     job-store-type: jdbc
   messaging:
     broker-type: ${BROKER_TYPE:RABBITMQ}
+    # SERVICEBUS connects through failover:(...) and bounds reconnects and send/request time-outs unless the URL sets them
     broker-url: ${BROKER_URL:}
     # Legacy RabbitMQ connection properties (used if broker-url is not set)
     host: ${BROKER_HOST:}

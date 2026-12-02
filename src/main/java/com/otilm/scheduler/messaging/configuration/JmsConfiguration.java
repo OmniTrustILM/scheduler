@@ -3,6 +3,7 @@ package com.otilm.scheduler.messaging.configuration;
 import com.azure.core.credential.TokenCredential;
 import com.azure.identity.ClientSecretCredentialBuilder;
 import jakarta.jms.ConnectionFactory;
+import java.util.function.Supplier;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.qpid.jms.JmsConnectionExtensions;
 import org.apache.qpid.jms.JmsConnectionFactory;
@@ -24,14 +25,36 @@ public class JmsConfiguration {
 
     @Bean
     public ConnectionFactory connectionFactory(MessagingProperties messagingProperties) {
+        if (messagingProperties.brokerType() == MessagingProperties.BrokerType.SERVICEBUS) {
+            // Only Service Bus closes connections on its own, at token expiry; with other brokers a send on a broken
+            // connection fails at once instead of waiting for a reconnect.
+            JmsConnectionFactory factory = createSyncSendingFactory(
+                    FailoverBrokerUrl.resolve(messagingProperties.getEffectiveBrokerUrl()));
+            configureServiceBusAuthentication(factory, messagingProperties);
+            return factory;
+        }
+
+        JmsConnectionFactory factory = createSyncSendingFactory(rabbitMqBrokerUrl(messagingProperties));
+        factory.setUsername(messagingProperties.username());
+        factory.setPassword(messagingProperties.password());
+        return factory;
+    }
+
+    private static JmsConnectionFactory createSyncSendingFactory(String brokerUrl) {
+        JmsConnectionFactory factory = new JmsConnectionFactory(brokerUrl);
+        // Sync sends so publish failures surface immediately; acceptable for low-volume scheduler messages.
+        factory.setForceSyncSend(true);
+        return factory;
+    }
+
+    private static String rabbitMqBrokerUrl(MessagingProperties messagingProperties) {
         UriComponentsBuilder builder = UriComponentsBuilder.fromUriString(messagingProperties.getEffectiveBrokerUrl());
 
         // For RabbitMQ with AMQP 1.0, vhost is specified in the AMQP Open frame hostname field
         // The hostname field must be "vhost:name" format according to RabbitMQ AMQP 1.0 docs
         // We use amqp.vhost connection property to set this value
         boolean urlHasAmqpVhost = builder.build().getQueryParams().containsKey("amqp.vhost");
-        boolean hasConfiguredVhost = messagingProperties.brokerType() == MessagingProperties.BrokerType.RABBITMQ
-                && StringUtils.isNotBlank(messagingProperties.virtualHost());
+        boolean hasConfiguredVhost = StringUtils.isNotBlank(messagingProperties.virtualHost());
 
         if (hasConfiguredVhost && urlHasAmqpVhost) {
             logger
@@ -40,22 +63,7 @@ public class JmsConfiguration {
         } else if (hasConfiguredVhost) {
             builder.queryParam("amqp.vhost", "vhost:" + messagingProperties.virtualHost());
         }
-        String brokerUrl = builder.build().toUriString();
-
-        JmsConnectionFactory factory = new JmsConnectionFactory(brokerUrl);
-        // Sync sends so publish failures surface immediately; acceptable for low-volume scheduler messages.
-        factory.setForceSyncSend(true);
-
-        if (messagingProperties.brokerType() == MessagingProperties.BrokerType.SERVICEBUS) {
-            configureServiceBusAuthentication(factory, messagingProperties);
-            return factory;
-        }
-
-        // RabbitMQ - standard username/password authentication
-        factory.setUsername(messagingProperties.username());
-        factory.setPassword(messagingProperties.password());
-
-        return factory;
+        return builder.build().toUriString();
     }
 
     /**
@@ -66,13 +74,13 @@ public class JmsConfiguration {
         if (props.aadAuth() != null && props.aadAuth().isEnabled()) {
             logger.debug("Configuring Azure Service Bus with AAD authentication");
 
-            TokenCredential credential = new ClientSecretCredentialBuilder()
+            Supplier<TokenCredential> credentialFactory = () -> new ClientSecretCredentialBuilder()
                     .tenantId(props.aadAuth().tenantId())
                     .clientId(props.aadAuth().clientId())
                     .clientSecret(props.aadAuth().clientSecret())
                     .build();
 
-            AadTokenProvider tokenProvider = new AadTokenProvider(credential);
+            AadTokenProvider tokenProvider = new AadTokenProvider(credentialFactory);
 
             // Special username for OAuth2 token authentication
             factory.setUsername("$jwt");

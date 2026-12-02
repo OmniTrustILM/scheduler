@@ -5,33 +5,72 @@ import com.azure.core.credential.TokenCredential;
 import com.azure.core.credential.TokenRequestContext;
 import jakarta.jms.Connection;
 import java.net.URI;
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Token provider for Azure Active Directory (AAD) authentication with Azure Service Bus.
+ * Supplies the Entra ID access token that Qpid JMS sends as the SASL password through its {@code PASSWORD_OVERRIDE}
+ * extension, on every connection attempt including failover reconnects.
  * <p>
- * This class implements the Qpid JMS PASSWORD_OVERRIDE extension mechanism to provide OAuth2 tokens for AMQP
- * connections. It caches tokens and automatically refreshes them before expiration.
- * </p>
+ * Service Bus closes a connection when the token it was opened with expires, so a new connection gets a token with at
+ * least half of its lifetime left. Each refresh asks a new credential, because a credential returns its own cached
+ * token until shortly before expiry. A token is no longer handed out once it expires within five minutes.
+ * <p>
+ * Qpid failover treats an exception from this provider as a SASL failure and stops reconnecting, so a required fetch is
+ * retried and a failed early refresh keeps the current token. An early refresh holds up a connection attempt, so it
+ * gets a short timeout and, once it fails, waits a minute before the next try.
  */
 public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
 
     private static final Logger logger = LoggerFactory.getLogger(AadTokenProvider.class);
 
     private static final String SERVICEBUS_SCOPE = "https://servicebus.azure.net/.default";
-    private static final int TOKEN_REFRESH_BUFFER_MINUTES = 5;
-    private static final Duration TOKEN_REQUEST_TIMEOUT = Duration.ofSeconds(30);
+    private static final int TOKEN_REFRESH_BUFFER_SECONDS = 300;
+    private static final int TOKEN_GETTING_TIMEOUT_SECONDS = 30;
+    private static final int MAX_ATTEMPTS = 3;
+    private static final long INITIAL_BACK_OFF_MILLIS = 1000;
+    /**
+     * azure-identity already retries a failing request for about six seconds. The budget bounds when another attempt
+     * starts, not how long it waits: a fetch that outlasts Qpid's 15-second connect timeout fails that connect attempt,
+     * which failover retries, and a fetch that succeeded late has cached its token for the retry.
+     */
+    private static final Duration RETRY_BUDGET = Duration.ofSeconds(10);
+    private static final int EARLY_REFRESH_TIMEOUT_SECONDS = 5;
+    private static final Duration EARLY_REFRESH_RETRY_DELAY = Duration.ofMinutes(1);
 
-    private final TokenCredential credential;
-    private volatile String cachedToken;
-    private volatile OffsetDateTime tokenExpiry;
+    private final Supplier<TokenCredential> credentialFactory;
+    private final int tokenRefreshBufferSeconds;
+    private final int tokenGettingTimeout;
+    private final Duration earlyRefreshTimeout;
+    private final Clock clock;
+    private final Sleeper sleeper;
+    private String cachedToken;
+    private OffsetDateTime tokenExpiry;
+    private OffsetDateTime refreshAfter;
 
-    public AadTokenProvider(TokenCredential credential) {
-        this.credential = credential;
+    public AadTokenProvider(Supplier<TokenCredential> credentialFactory) {
+        this(credentialFactory, TOKEN_REFRESH_BUFFER_SECONDS, TOKEN_GETTING_TIMEOUT_SECONDS,
+                earlyRefreshTimeout(TOKEN_GETTING_TIMEOUT_SECONDS), Clock.systemUTC(), Thread::sleep);
+    }
+
+    AadTokenProvider(Supplier<TokenCredential> credentialFactory, int tokenRefreshBufferSeconds,
+            int tokenGettingTimeoutSeconds, Duration earlyRefreshTimeout, Clock clock, Sleeper sleeper) {
+        this.credentialFactory = credentialFactory;
+        this.tokenRefreshBufferSeconds = tokenRefreshBufferSeconds;
+        this.tokenGettingTimeout = tokenGettingTimeoutSeconds;
+        this.earlyRefreshTimeout = earlyRefreshTimeout;
+        this.clock = clock;
+        this.sleeper = sleeper;
+    }
+
+    static Duration earlyRefreshTimeout(int tokenGettingTimeoutSeconds) {
+        return Duration.ofSeconds(Math.min(tokenGettingTimeoutSeconds, EARLY_REFRESH_TIMEOUT_SECONDS));
     }
 
     @Override
@@ -40,33 +79,87 @@ public class AadTokenProvider implements BiFunction<Connection, URI, Object> {
     }
 
     /**
-     * Gets a valid OAuth2 token, refreshing if necessary.
-     *
-     * @return OAuth2 access token string
+     * @return a token valid for longer than the refresh buffer
+     * @throws RuntimeException if no such token is cached and none could be acquired
      */
-    private synchronized String getToken() {
-        if (isTokenExpired()) {
-            refreshToken();
+    public synchronized String getToken() {
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        if (!isUsable(now)) {
+            store(acquireWithRetry(), now);
+        } else if (!now.isBefore(refreshAfter)) {
+            refreshEarly(now);
         }
         return cachedToken;
     }
 
-    private boolean isTokenExpired() {
-        return cachedToken == null || tokenExpiry == null
-                || OffsetDateTime.now().plusMinutes(TOKEN_REFRESH_BUFFER_MINUTES).isAfter(tokenExpiry);
+    private boolean isUsable(OffsetDateTime now) {
+        return cachedToken != null && now.plusSeconds(tokenRefreshBufferSeconds).isBefore(tokenExpiry);
     }
 
-    private void refreshToken() {
-        logger.debug("Refreshing AAD token for Service Bus");
-        TokenRequestContext context = new TokenRequestContext().addScopes(SERVICEBUS_SCOPE);
-        AccessToken accessToken = credential.getToken(context).block(TOKEN_REQUEST_TIMEOUT);
-
-        if (accessToken != null) {
-            cachedToken = accessToken.getToken();
-            tokenExpiry = accessToken.getExpiresAt();
-            logger.debug("AAD token refreshed, expires at: {}", tokenExpiry);
-        } else {
-            throw new IllegalStateException("Failed to obtain AAD token for Service Bus");
+    private void refreshEarly(OffsetDateTime now) {
+        try {
+            store(acquire(earlyRefreshTimeout), now);
+        } catch (RuntimeException e) {
+            refreshAfter = OffsetDateTime.now(clock).plus(EARLY_REFRESH_RETRY_DELAY);
+            logger
+                    .warn("Could not refresh the AAD token for ServiceBus; new connections use the current one, valid until {}",
+                            tokenExpiry, e);
         }
+    }
+
+    private AccessToken acquireWithRetry() {
+        Instant retryBudgetEnd = clock.instant().plus(RETRY_BUDGET);
+        long backOffMillis = INITIAL_BACK_OFF_MILLIS;
+        for (int attempt = 1;; attempt++) {
+            try {
+                return acquire(Duration.ofSeconds(tokenGettingTimeout));
+            } catch (RuntimeException e) {
+                boolean nextAttemptWithinBudget = clock.instant().plusMillis(backOffMillis).isBefore(retryBudgetEnd);
+                if (attempt == MAX_ATTEMPTS || !nextAttemptWithinBudget) {
+                    logger.error("Failed to acquire AAD token for ServiceBus after {} attempts", attempt, e);
+                    throw new RuntimeException("Failed to acquire AAD token for ServiceBus authentication", e);
+                }
+                logger
+                        .warn("Failed to acquire AAD token for ServiceBus (attempt {} of {}), retrying in {} ms: {}",
+                                attempt, MAX_ATTEMPTS, backOffMillis, e.getMessage());
+                backOff(backOffMillis, e);
+                backOffMillis *= 2;
+            }
+        }
+    }
+
+    private void backOff(long millis, RuntimeException lastFailure) {
+        try {
+            sleeper.sleep(millis);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            RuntimeException stopped = new RuntimeException("Failed to acquire AAD token for ServiceBus authentication",
+                    interrupted);
+            stopped.addSuppressed(lastFailure);
+            throw stopped;
+        }
+    }
+
+    private AccessToken acquire(Duration timeout) {
+        TokenRequestContext context = new TokenRequestContext().addScopes(SERVICEBUS_SCOPE);
+        AccessToken accessToken = credentialFactory.get().getToken(context).block(timeout);
+        if (accessToken == null) {
+            throw new IllegalStateException("Entra ID returned no token");
+        }
+        return accessToken;
+    }
+
+    private void store(AccessToken accessToken, OffsetDateTime acquiredAt) {
+        cachedToken = accessToken.getToken();
+        tokenExpiry = accessToken.getExpiresAt();
+        Duration lifetime = Duration.between(acquiredAt, tokenExpiry);
+        refreshAfter = acquiredAt.plus(lifetime.dividedBy(2));
+        logger.debug("AAD token for ServiceBus acquired, expires at {}, refreshed after {}", tokenExpiry, refreshAfter);
+    }
+
+    @FunctionalInterface
+    interface Sleeper {
+
+        void sleep(long millis) throws InterruptedException;
     }
 }

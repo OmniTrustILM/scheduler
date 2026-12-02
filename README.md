@@ -54,3 +54,7 @@ The scheduler supports two message brokers with different authentication methods
 - **AAD Authentication:** Use `BROKER_AZURE_TENANT_ID`, `BROKER_AZURE_CLIENT_ID`, and `BROKER_AZURE_CLIENT_SECRET`
 
 > **Note:** For Azure Service Bus, you can configure either SAS credentials or AAD credentials. If both SAS and AAD credentials are provided, AAD authentication takes precedence and the SAS credentials are ignored. When using AAD authentication, ensure you use the client secret **value**, not the secret ID.
+
+### Message delivery
+
+The scheduler connects to Azure Service Bus through Qpid failover, so a connection that Service Bus closes when its token expires reconnects with a new token. With AAD authentication, a new connection gets a token with at least half of its lifetime left. Unless `BROKER_URL` sets them, the scheduler adds the Qpid options `failover.maxReconnectAttempts`, `failover.startupMaxReconnectAttempts`, `failover.maxReconnectDelay`, `jms.sendTimeout` and `jms.requestTimeout`. They allow 20 reconnect attempts at most 10 seconds apart, one attempt for a connection that has never connected, and 15 seconds for a send waiting for a reconnect, which Qpid checks every few seconds. RabbitMQ connections do not use failover.
