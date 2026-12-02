@@ -81,9 +81,10 @@ class JmsConfigurationTest {
 
     @Test
     void connectionFactory_serviceBus_connectsThroughBoundedFailover() {
+        String shippedVirtualHost = "/";
         MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
                 "amqps://sb.servicebus.windows.net:5671?amqp.idleTimeout=120000", null, null, "sasKeyName", "sasKey",
-                null, "exchange", null, null, null);
+                shippedVirtualHost, "exchange", null, null, null);
 
         JmsConnectionFactory factory = (JmsConnectionFactory) jmsConfiguration.connectionFactory(props);
 

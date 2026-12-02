@@ -25,9 +25,9 @@ public class JmsMessageProducer {
     private static final Logger logger = getLogger(JmsMessageProducer.class);
 
     /**
-     * Three attempts, one and two seconds apart. With Service Bus an attempt on an open connection waits about the send
-     * timeout for a reconnect. An attempt that has to connect, including the reconnect a waiting send depends on, can
-     * take Qpid's connect timeouts instead: up to 60 seconds for TCP and 15 for AMQP when the broker drops packets.
+     * With Service Bus an attempt on an open connection waits about the send timeout for a reconnect. An attempt that
+     * has to connect, including the reconnect a waiting send depends on, can take Qpid's connect timeouts instead: up
+     * to 60 seconds for TCP and 15 for AMQP when the broker drops packets.
      */
     static final BackOff SEND_BACK_OFF = sendBackOff();
 
@@ -51,7 +51,8 @@ public class JmsMessageProducer {
     }
 
     /**
-     * @throws JmsException the last failure, once the message could not be sent
+     * @throws JmsException the last failure, once every attempt has failed; a failed send, such as one that timed out,
+     * may still have reached the broker
      */
     public void sendMessage(final SchedulerJobExecutionMessage schedulerExecutionMessage) {
         final String destination = messagingProperties.producerDestination();
@@ -69,7 +70,7 @@ public class JmsMessageProducer {
                         ? BackOffExecution.STOP
                         : backOff.nextBackOff();
                 if (backOffMillis == BackOffExecution.STOP) {
-                    throw notSent(jobName, attempt, e);
+                    throw logFinalSendFailure(jobName, attempt, e);
                 }
                 logger
                         .warn("Could not send the message of job {} (attempt {}), retrying in {} ms: {}", jobName,
@@ -79,13 +80,13 @@ public class JmsMessageProducer {
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     e.addSuppressed(interrupted);
-                    throw notSent(jobName, attempt, e);
+                    throw logFinalSendFailure(jobName, attempt, e);
                 }
             }
         }
     }
 
-    private static JmsException notSent(String jobName, int attempts, JmsException lastFailure) {
+    private static JmsException logFinalSendFailure(String jobName, int attempts, JmsException lastFailure) {
         logger
                 .error("Gave up sending the message of job {} after attempt {}: {}", jobName, attempts,
                         lastFailure.getMostSpecificCause().getMessage());
