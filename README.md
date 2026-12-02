@@ -58,3 +58,5 @@ The scheduler supports two message brokers with different authentication methods
 ### Message delivery
 
 The scheduler connects to Azure Service Bus through Qpid failover, so a connection that Service Bus closes when its token expires reconnects with a new token. With AAD authentication, a new connection gets a token with at least half of its lifetime left. Unless `BROKER_URL` sets them, the scheduler adds the Qpid options `failover.maxReconnectAttempts`, `failover.startupMaxReconnectAttempts`, `failover.maxReconnectDelay`, `jms.sendTimeout` and `jms.requestTimeout`. They allow 20 reconnect attempts at most 10 seconds apart, one attempt for a connection that has never connected, and 15 seconds for a send waiting for a reconnect, which Qpid checks every few seconds. RabbitMQ connections do not use failover.
+
+With either broker, a job message that fails to send is sent again up to two more times, after 1 and then 2 seconds. When the last attempt fails, the scheduler logs the job name and that fire of the job does not reach Core. A message whose send failed after the broker received it can reach Core twice.
