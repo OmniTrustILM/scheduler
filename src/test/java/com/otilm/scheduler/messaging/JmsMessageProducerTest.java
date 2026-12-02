@@ -6,6 +6,7 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.otilm.api.model.scheduler.SchedulerJobExecutionMessage;
 import com.otilm.scheduler.messaging.configuration.MessagingProperties;
+import jakarta.jms.JMSException;
 import java.util.ArrayList;
 import java.util.List;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -113,7 +114,25 @@ class JmsMessageProducerTest {
         // then
         assertThatThrownBy(send).isSameAs(lastFailure);
         verify(jmsTemplate, times(3)).convertAndSend(DESTINATION, message, messagePostProcessor);
-        assertThat(errorMessages()).singleElement().asString().contains(JOB_NAME);
+        assertThat(logMessages(Level.ERROR)).singleElement().asString().contains(JOB_NAME);
+    }
+
+    @Test
+    void logsTheBrokerFailureInsteadOfSpringsGenericText_whenSendsFail() {
+        // given — Spring wraps a JMSException it has no specific type for under a fixed, generic message
+        var brokerFailure = new UncategorizedJmsException(new JMSException("Connection refused: ns:5671"));
+        doThrow(brokerFailure).when(jmsTemplate).convertAndSend(DESTINATION, message, messagePostProcessor);
+        var producer = createProducer(TWO_RETRIES_WITHOUT_WAITING);
+
+        // when
+        ThrowingCallable send = () -> producer.sendMessage(message);
+
+        // then
+        assertThatThrownBy(send).isSameAs(brokerFailure);
+        assertThat(logMessages(Level.WARN))
+                .hasSize(2)
+                .allSatisfy(warning -> assertThat(warning).contains("Connection refused: ns:5671"));
+        assertThat(logMessages(Level.ERROR)).singleElement().asString().contains("Connection refused: ns:5671");
     }
 
     @Test
@@ -129,7 +148,7 @@ class JmsMessageProducerTest {
         // then
         assertThatThrownBy(send).isSameAs(conversionFailure);
         verify(jmsTemplate, times(1)).convertAndSend(DESTINATION, message, messagePostProcessor);
-        assertThat(errorMessages()).singleElement().asString().contains(JOB_NAME);
+        assertThat(logMessages(Level.ERROR)).singleElement().asString().contains(JOB_NAME);
     }
 
     @Test
@@ -177,10 +196,10 @@ class JmsMessageProducerTest {
         return new JmsMessageProducer(jmsTemplate, messagePostProcessor, messagingProperties, sendBackOff);
     }
 
-    private List<String> errorMessages() {
+    private List<String> logMessages(Level level) {
         return logAppender.list
                 .stream()
-                .filter(event -> event.getLevel() == Level.ERROR)
+                .filter(event -> event.getLevel() == level)
                 .map(ILoggingEvent::getFormattedMessage)
                 .toList();
     }

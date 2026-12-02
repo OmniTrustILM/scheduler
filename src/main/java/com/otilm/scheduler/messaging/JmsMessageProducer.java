@@ -73,7 +73,7 @@ public class JmsMessageProducer {
                 }
                 logger
                         .warn("Could not send the message of job {} (attempt {}), retrying in {} ms: {}", jobName,
-                                attempt, backOffMillis, e.getMessage());
+                                attempt, backOffMillis, e.getMostSpecificCause().getMessage());
                 try {
                     Thread.sleep(backOffMillis);
                 } catch (InterruptedException interrupted) {
@@ -88,7 +88,7 @@ public class JmsMessageProducer {
     private static JmsException notSent(String jobName, int attempts, JmsException lastFailure) {
         logger
                 .error("Gave up sending the message of job {} after attempt {}: {}", jobName, attempts,
-                        lastFailure.getMessage());
+                        lastFailure.getMostSpecificCause().getMessage());
         return lastFailure;
     }
 
