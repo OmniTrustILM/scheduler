@@ -187,7 +187,7 @@ class AadTokenProviderTest {
     @CsvSource({"30, 5", "5, 5", "2, 2"})
     void limitsEarlyRefreshToFiveSeconds_whenTheFetchTimeoutIsLonger(int tokenGettingTimeoutSeconds,
             int expectedSeconds) {
-        // given — a configured token fetch timeout
+        // given — a token fetch timeout
 
         // when
         Duration earlyRefreshTimeout = AadTokenProvider.earlyRefreshTimeout(tokenGettingTimeoutSeconds);

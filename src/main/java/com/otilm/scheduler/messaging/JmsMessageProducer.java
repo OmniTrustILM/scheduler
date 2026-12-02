@@ -16,18 +16,18 @@ import org.springframework.util.backoff.ExponentialBackOff;
 import static org.slf4j.LoggerFactory.getLogger;
 
 /**
- * Sends the message of a fired job to Core. A failed send is retried, because the broker can close the pooled
- * connection under it: Service Bus does that when the access token of the connection expires. Each retry borrows a
- * connection from the pool again, which replaces a closed one.
+ * Sends the message of a fired job to Core. A failed send is retried: a broker without failover can close the pooled
+ * connection under it, and a Service Bus send fails when a reconnect outlasts the send timeout or a new connection
+ * cannot be opened. Each retry borrows a connection from the pool again, which replaces one that has failed.
  */
 @Component
 public class JmsMessageProducer {
     private static final Logger logger = getLogger(JmsMessageProducer.class);
 
     /**
-     * Three attempts, one and two seconds apart. With Service Bus each attempt waits at most the send timeout for a
-     * reconnect, so with the default timeouts a Quartz worker thread is held for under a minute when the broker stays
-     * unreachable.
+     * Three attempts, one and two seconds apart. With Service Bus an attempt on an open connection waits about the send
+     * timeout for a reconnect. An attempt that has to connect, including the reconnect a waiting send depends on, can
+     * take Qpid's connect timeouts instead: up to 60 seconds for TCP and 15 for AMQP when the broker drops packets.
      */
     static final BackOff SEND_BACK_OFF = sendBackOff();
 

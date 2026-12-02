@@ -42,7 +42,7 @@ public class JmsConfiguration {
 
     private static JmsConnectionFactory createSyncSendingFactory(String brokerUrl) {
         JmsConnectionFactory factory = new JmsConnectionFactory(brokerUrl);
-        // Sync sends so publish failures surface immediately; acceptable for low-volume scheduler messages.
+        // Sync sends so publish failures surface to the caller; acceptable for low-volume scheduler messages.
         factory.setForceSyncSend(true);
         return factory;
     }
@@ -97,9 +97,9 @@ public class JmsConfiguration {
     public JmsPoolConnectionFactory producerConnectionFactory(ConnectionFactory connectionFactory,
             MessagingProperties messagingProperties) {
         // JmsPoolConnectionFactory manages connection/session lifecycle independently of
-        // Spring's shared-connection mechanism. On connection failure (e.g. amqp:connection:forced),
-        // the pool auto-evicts the dead connection and provides a fresh one on the next borrow —
-        // no manual resetConnection() needed.
+        // Spring's shared-connection mechanism. On a connection failure that failover does not recover
+        // (RabbitMQ, or Service Bus once reconnects run out), the pool auto-evicts the dead connection
+        // and provides a fresh one on the next borrow — no manual resetConnection() needed.
         //
         // connectionIdleTimeout evicts idle connections before the broker's idle thresholds.
         // useAnonymousProducers=true keeps a persistent AMQP link on the connection, preventing
