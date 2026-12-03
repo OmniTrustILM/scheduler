@@ -36,6 +36,9 @@ spring:
     password: ${BROKER_PASSWORD:}
     # Azure Active Directory (Entra) authentication for ServiceBus
     aad-auth:
+      # client-secret, workload-identity or managed-identity; unset, client-secret when tenant-id, client-id and
+      # client-secret are all set
+      credential-type: ${BROKER_AZURE_CREDENTIAL_TYPE:}
       tenant-id: ${BROKER_AZURE_TENANT_ID:}
       client-id: ${BROKER_AZURE_CLIENT_ID:}
       client-secret: ${BROKER_AZURE_CLIENT_SECRET:}

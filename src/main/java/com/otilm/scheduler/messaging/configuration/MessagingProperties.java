@@ -45,7 +45,8 @@ public record MessagingProperties(@NotNull MessagingProperties.BrokerType broker
                 if (!hasUserAndPassword && !hasAadAuth) {
                     throw new IllegalArgumentException(
                             "ServiceBus requires either BROKER_USERNAME/BROKER_PASSWORD (SAS) "
-                                    + "or BROKER_AZURE_TENANT_ID/BROKER_AZURE_CLIENT_ID/BROKER_AZURE_CLIENT_SECRET (AAD) to be configured");
+                                    + "or BROKER_AZURE_TENANT_ID/BROKER_AZURE_CLIENT_ID/BROKER_AZURE_CLIENT_SECRET "
+                                    + "or BROKER_AZURE_CREDENTIAL_TYPE (AAD) to be configured");
                 }
             }
         }
@@ -75,15 +76,22 @@ public record MessagingProperties(@NotNull MessagingProperties.BrokerType broker
     public record RoutingKey(String scheduler) {
     }
 
-    public record AadAuth(String tenantId, String clientId, String clientSecret) {
-        /**
-         * Checks if AAD authentication is enabled by verifying all required fields are present.
-         *
-         * @return true if all AAD credentials are provided, false otherwise
-         */
+    /**
+     * AAD (Entra ID) token authentication for ServiceBus, which replaces SAS when enabled.
+     *
+     * @param credentialType the credential tokens are requested with; unset, it is {@code CLIENT_SECRET} when tenant,
+     * client and secret are all configured, and AAD authentication is off otherwise
+     */
+    public record AadAuth(CredentialType credentialType, String tenantId, String clientId, String clientSecret) {
+        public AadAuth {
+            if (credentialType == null && StringUtils.isNotBlank(tenantId) && StringUtils.isNotBlank(clientId)
+                    && StringUtils.isNotBlank(clientSecret)) {
+                credentialType = CredentialType.CLIENT_SECRET;
+            }
+        }
+
         public boolean isEnabled() {
-            return StringUtils.isNotBlank(tenantId) && StringUtils.isNotBlank(clientId)
-                    && StringUtils.isNotBlank(clientSecret);
+            return credentialType != null;
         }
     }
 
@@ -110,6 +118,12 @@ public record MessagingProperties(@NotNull MessagingProperties.BrokerType broker
                 useAnonymousProducers = true;
             }
         }
+    }
+
+    public enum CredentialType {
+        CLIENT_SECRET,
+        WORKLOAD_IDENTITY,
+        MANAGED_IDENTITY
     }
 
     public enum BrokerType {

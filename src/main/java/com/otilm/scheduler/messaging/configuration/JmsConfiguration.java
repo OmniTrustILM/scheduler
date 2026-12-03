@@ -1,9 +1,6 @@
 package com.otilm.scheduler.messaging.configuration;
 
-import com.azure.core.credential.TokenCredential;
-import com.azure.identity.ClientSecretCredentialBuilder;
 import jakarta.jms.ConnectionFactory;
-import java.util.function.Supplier;
 import org.apache.commons.lang3.StringUtils;
 import org.apache.qpid.jms.JmsConnectionExtensions;
 import org.apache.qpid.jms.JmsConnectionFactory;
@@ -72,15 +69,12 @@ public class JmsConfiguration {
      */
     private void configureServiceBusAuthentication(JmsConnectionFactory factory, MessagingProperties props) {
         if (props.aadAuth() != null && props.aadAuth().isEnabled()) {
-            logger.debug("Configuring Azure Service Bus with AAD authentication");
+            ServiceBusCredential credential = ServiceBusCredential.select(props.aadAuth(), System::getenv);
+            logger
+                    .debug("Configuring Azure Service Bus with AAD authentication using {} credential",
+                            props.aadAuth().credentialType());
 
-            Supplier<TokenCredential> credentialFactory = () -> new ClientSecretCredentialBuilder()
-                    .tenantId(props.aadAuth().tenantId())
-                    .clientId(props.aadAuth().clientId())
-                    .clientSecret(props.aadAuth().clientSecret())
-                    .build();
-
-            AadTokenProvider tokenProvider = new AadTokenProvider(credentialFactory);
+            AadTokenProvider tokenProvider = new AadTokenProvider(credential::build);
 
             // Special username for OAuth2 token authentication
             factory.setUsername("$jwt");

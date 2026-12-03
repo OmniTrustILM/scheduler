@@ -1,6 +1,14 @@
 package com.otilm.scheduler.messaging.configuration;
 
+import com.otilm.scheduler.messaging.configuration.MessagingProperties.AadAuth;
+import com.otilm.scheduler.messaging.configuration.MessagingProperties.CredentialType;
+import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.MapConfigurationPropertySource;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,7 +62,7 @@ class MessagingPropertiesTest {
     void serviceBus_validWithAadAuth() {
         MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
                 "amqps://sb.servicebus.windows.net", null, null, null, null, null, "exchange", null,
-                new MessagingProperties.AadAuth("tenant", "client", "secret"), null);
+                new AadAuth(null, "tenant", "client", "secret"), null);
         assertNotNull(props);
     }
 
@@ -71,6 +79,18 @@ class MessagingPropertiesTest {
                 () -> new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
                         "amqps://sb.servicebus.windows.net", null, null, null, null, null, "exchange", null, null,
                         null));
+    }
+
+    @Test
+    void serviceBus_invalidWithoutAnyAuth_messageNamesCredentialType() {
+        AadAuth noAuthentication = new AadAuth(null, null, null, null);
+
+        IllegalArgumentException exception = assertThrows(IllegalArgumentException.class,
+                () -> new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+                        "amqps://sb.servicebus.windows.net", null, null, null, null, null, "exchange", null,
+                        noAuthentication, null));
+
+        assertTrue(exception.getMessage().contains("BROKER_AZURE_CREDENTIAL_TYPE"), exception.getMessage());
     }
 
     // --- getEffectiveBrokerUrl ---
@@ -125,32 +145,77 @@ class MessagingPropertiesTest {
 
     @Test
     void aadAuth_isEnabled_allFieldsPresent() {
-        MessagingProperties.AadAuth auth = new MessagingProperties.AadAuth("tenant", "client", "secret");
+        AadAuth auth = new AadAuth(null, "tenant", "client", "secret");
         assertTrue(auth.isEnabled());
     }
 
     @Test
     void aadAuth_isEnabled_missingTenantId() {
-        MessagingProperties.AadAuth auth = new MessagingProperties.AadAuth(null, "client", "secret");
+        AadAuth auth = new AadAuth(null, null, "client", "secret");
         assertFalse(auth.isEnabled());
     }
 
     @Test
     void aadAuth_isEnabled_missingClientId() {
-        MessagingProperties.AadAuth auth = new MessagingProperties.AadAuth("tenant", null, "secret");
+        AadAuth auth = new AadAuth(null, "tenant", null, "secret");
         assertFalse(auth.isEnabled());
     }
 
     @Test
     void aadAuth_isEnabled_missingClientSecret() {
-        MessagingProperties.AadAuth auth = new MessagingProperties.AadAuth("tenant", "client", null);
+        AadAuth auth = new AadAuth(null, "tenant", "client", null);
         assertFalse(auth.isEnabled());
     }
 
     @Test
     void aadAuth_isEnabled_blankField() {
-        MessagingProperties.AadAuth auth = new MessagingProperties.AadAuth("tenant", "", "secret");
+        AadAuth auth = new AadAuth(null, "tenant", "", "secret");
         assertFalse(auth.isEnabled());
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = CredentialType.class, names = {"WORKLOAD_IDENTITY", "MANAGED_IDENTITY"})
+    void aadAuth_isEnabled_secretlessTypeWithoutTenantClientOrSecret(CredentialType secretlessType) {
+        AadAuth auth = new AadAuth(secretlessType, null, null, null);
+        assertTrue(auth.isEnabled());
+    }
+
+    // --- AadAuth binding ---
+
+    @Test
+    void aadAuth_binding_defaultsToClientSecretWhenTypeIsUnset() {
+        AadAuth auth = bindAadAuth(
+                Map.of("credential-type", "", "tenant-id", "tenant", "client-id", "client", "client-secret", "secret"));
+
+        assertEquals(CredentialType.CLIENT_SECRET, auth.credentialType());
+        assertTrue(auth.isEnabled());
+    }
+
+    @Test
+    void aadAuth_binding_staysDisabledWithoutSecretWhenTypeIsUnset() {
+        AadAuth auth = bindAadAuth(Map.of("credential-type", "", "tenant-id", "tenant", "client-id", "client"));
+
+        assertFalse(auth.isEnabled());
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @CsvSource({
+            "client-secret, CLIENT_SECRET",
+            "workload-identity, WORKLOAD_IDENTITY",
+            "managed-identity, MANAGED_IDENTITY"})
+    void aadAuth_binding_kebabCaseCredentialType(String configuredValue, CredentialType expectedType) {
+        AadAuth auth = bindAadAuth(Map.of("credential-type", configuredValue));
+
+        assertEquals(expectedType, auth.credentialType());
+    }
+
+    @Test
+    void aadAuth_binding_selectedTypeWinsOverLeftoverClientSecret() {
+        AadAuth auth = bindAadAuth(Map
+                .of("credential-type", "workload-identity", "tenant-id", "tenant", "client-id", "client",
+                        "client-secret", "secret"));
+
+        assertEquals(CredentialType.WORKLOAD_IDENTITY, auth.credentialType());
     }
 
     // --- Pool defaults ---
@@ -180,5 +245,11 @@ class MessagingPropertiesTest {
         assertEquals(20000, pool.connectionCheckInterval());
         assertEquals(100, pool.maxSessionsPerConnection());
         assertFalse(pool.useAnonymousProducers());
+    }
+
+    private static AadAuth bindAadAuth(Map<String, String> aadAuthProperties) {
+        MapConfigurationPropertySource source = new MapConfigurationPropertySource();
+        aadAuthProperties.forEach((name, value) -> source.put("spring.messaging.aad-auth." + name, value));
+        return new Binder(source).bind("spring.messaging.aad-auth", AadAuth.class).get();
     }
 }
