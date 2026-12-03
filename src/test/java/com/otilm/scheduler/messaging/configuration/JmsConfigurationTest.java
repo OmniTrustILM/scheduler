@@ -66,7 +66,48 @@ class JmsConfigurationTest {
         assertFalse(jmsFactory.getRemoteURI().contains("amqp.vhost"));
     }
 
+    @Test
+    void connectionFactory_rabbitMq_connectsWithoutFailover() {
+        MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.RABBITMQ,
+                "amqp://localhost:5672", null, null, "user", "pass", null, "exchange", null, null, null);
+
+        JmsConnectionFactory factory = (JmsConnectionFactory) jmsConfiguration.connectionFactory(props);
+
+        assertEquals("amqp://localhost:5672", factory.getRemoteURI());
+    }
+
     // --- connectionFactory: ServiceBus ---
+
+    @Test
+    void connectionFactory_serviceBus_connectsThroughBoundedFailover() {
+        MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+                "amqps://sb.servicebus.windows.net:5671?amqp.idleTimeout=120000", null, null, "sasKeyName", "sasKey",
+                null, "exchange", null, null, null);
+
+        JmsConnectionFactory factory = (JmsConnectionFactory) jmsConfiguration.connectionFactory(props);
+
+        // Qpid takes the jms.* options off the URL and applies them to the factory
+        assertEquals(
+                "failover:(amqps://sb.servicebus.windows.net:5671?amqp.idleTimeout=120000)?failover.maxReconnectAttempts=20&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000",
+                factory.getRemoteURI());
+        assertEquals(15000, factory.getSendTimeout());
+        assertEquals(15000, factory.getRequestTimeout());
+    }
+
+    @Test
+    void connectionFactory_serviceBusWithFailoverUrl_keepsItsExplicitBounds() {
+        MessagingProperties props = new MessagingProperties(MessagingProperties.BrokerType.SERVICEBUS,
+                "failover:(amqps://sb.servicebus.windows.net)?failover.maxReconnectAttempts=-1&jms.sendTimeout=5000",
+                null, null, "sasKeyName", "sasKey", null, "exchange", null, null, null);
+
+        JmsConnectionFactory factory = (JmsConnectionFactory) jmsConfiguration.connectionFactory(props);
+
+        assertEquals(
+                "failover:(amqps://sb.servicebus.windows.net)?failover.maxReconnectAttempts=-1&failover.startupMaxReconnectAttempts=1&failover.maxReconnectDelay=10000",
+                factory.getRemoteURI());
+        assertEquals(5000, factory.getSendTimeout());
+        assertEquals(15000, factory.getRequestTimeout());
+    }
 
     @Test
     void connectionFactory_serviceBusWithSas_setsUsernameAndPassword() {
