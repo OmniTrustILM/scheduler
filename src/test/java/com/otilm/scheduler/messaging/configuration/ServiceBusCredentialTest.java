@@ -33,8 +33,6 @@ import static org.junit.jupiter.api.Named.named;
 
 class ServiceBusCredentialTest {
 
-    // ── Select ────────────────────────────────────────────────────────────────
-
     @Nested
     class Select {
 
@@ -257,8 +255,6 @@ class ServiceBusCredentialTest {
         }
     }
 
-    // ── Description ───────────────────────────────────────────────────────────
-
     @Nested
     class Description {
 
@@ -275,8 +271,6 @@ class ServiceBusCredentialTest {
             assertThat(description).doesNotContain(clientSecret);
         }
     }
-
-    // ── Build ─────────────────────────────────────────────────────────────────
 
     @Nested
     class Build {

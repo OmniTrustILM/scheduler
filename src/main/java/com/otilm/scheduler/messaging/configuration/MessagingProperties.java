@@ -77,8 +77,7 @@ public record MessagingProperties(@NotNull MessagingProperties.BrokerType broker
     }
 
     /**
-     * AAD (Entra ID) authentication for ServiceBus. When enabled, the connection authenticates with an OAuth2 token
-     * instead of a SAS user and password.
+     * AAD (Entra ID) token authentication for ServiceBus, which replaces SAS when enabled.
      *
      * @param credentialType the credential tokens are requested with; unset, it is {@code CLIENT_SECRET} when tenant,
      * client and secret are all configured, and AAD authentication is off otherwise

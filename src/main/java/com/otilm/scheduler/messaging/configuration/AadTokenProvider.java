@@ -19,10 +19,8 @@ import org.slf4j.LoggerFactory;
  * extension, on every connection attempt including failover reconnects.
  * <p>
  * Service Bus closes a connection when the token it was opened with expires, so a new connection requests another token
- * once the cached one is past half of its lifetime. Each refresh asks a new credential, because a credential returns
- * its own cached token until shortly before expiry; a managed identity credential can still answer with the current
- * token, because MSAL shares its managed identity cache across credentials. A token that expires within five minutes is
- * requested again before a new connection gets it.
+ * once the cached one is past half of its lifetime, and must get one when it expires within five minutes. Each refresh
+ * asks a new credential to get past a credential's own token cache, though not MSAL's shared managed identity cache.
  * <p>
  * Qpid failover treats an exception from this provider as a SASL failure and stops reconnecting, so a required fetch is
  * retried and a failed early refresh keeps the current token. An early refresh holds up a connection attempt, so it
