@@ -1,8 +1,11 @@
 package com.otilm.scheduler.config;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Locale;
 import javax.sql.DataSource;
 import liquibase.change.DatabaseChange;
 import liquibase.integration.spring.SpringLiquibase;
@@ -46,11 +49,32 @@ public class SchemaInit {
 
         @Override
         public void afterPropertiesSet() {
-            try (Connection conn = dataSource.getConnection(); Statement statement = conn.createStatement()) {
-                logger.info("Going to create DB schema '{}' if not exists.", schemaName);
-                statement.execute("create schema if not exists " + schemaName);
+            try (Connection conn = dataSource.getConnection()) {
+                // Match the existing unquoted identifiers in Quartz and the migrations.
+                String schema = conn.getMetaData().storesUpperCaseIdentifiers()
+                        ? schemaName.toUpperCase(Locale.ROOT)
+                        : schemaName.toLowerCase(Locale.ROOT);
+                // PostgreSQL checks database CREATE privileges before evaluating IF NOT EXISTS.
+                if (schemaExists(conn, schema)) {
+                    return;
+                }
+
+                try (Statement statement = conn.createStatement()) {
+                    logger.info("Creating DB schema '{}'.", schema);
+                    statement.execute("CREATE SCHEMA IF NOT EXISTS " + statement.enquoteIdentifier(schema, true));
+                }
             } catch (SQLException e) {
-                throw new RuntimeException("Failed to create schema '" + schemaName + "'", e);
+                throw new RuntimeException("Failed to initialize schema '" + schemaName + "'", e);
+            }
+        }
+
+        private static boolean schemaExists(Connection conn, String schema) throws SQLException {
+            try (PreparedStatement query = conn
+                    .prepareStatement("SELECT 1 FROM information_schema.schemata WHERE schema_name = ?")) {
+                query.setString(1, schema);
+                try (ResultSet result = query.executeQuery()) {
+                    return result.next();
+                }
             }
         }
     }

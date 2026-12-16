@@ -4,7 +4,9 @@
 
 ## Database requirements
 
-`Scheduler` requires the PostgreSQL database to store the data.
+`Scheduler` stores its data in PostgreSQL. If the schema configured by `DB_SCHEMA` already exists, the database user
+only needs the permissions required to use the schema and run migrations within it. If the schema is missing,
+Scheduler creates it at startup, which requires `CREATE` on the database.
 
 ## Docker container
 
