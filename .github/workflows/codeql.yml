@@ -78,8 +78,8 @@ jobs:
         java-version: 21
         distribution: 'temurin'
         server-id: github # value of repository/id field of the pom.xml
-        server-username: GITHUB_USER_REF
-        server-password: GITHUB_TOKEN_REF
+        server-username-env-var: GITHUB_USER_REF
+        server-password-env-var: GITHUB_TOKEN_REF
     - name: Cache Maven packages
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
