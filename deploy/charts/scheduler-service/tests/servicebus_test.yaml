@@ -1,0 +1,89 @@
+suite: an external Azure Service Bus broker
+tests:
+  - it: Entra ID renders no broker credentials
+    template: templates/scheduler-service-deployment.yaml
+    set:
+      messaging.external:
+        enabled: true
+        host: ns.servicebus.windows.net
+        amqp:
+          port: 5671
+        brokerType: servicebus
+        authentication: entraId
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_TYPE
+            value: SERVICEBUS
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_URL
+            value: amqps://ns.servicebus.windows.net:5671
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_USERNAME
+          any: true
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_PASSWORD
+          any: true
+
+  - it: an unknown broker type is refused
+    template: templates/scheduler-service-deployment.yaml
+    set:
+      messaging.external.brokerType: kafka
+    asserts:
+      - failedTemplate:
+          errorPattern: brokerType .*must be
+
+  - it: Entra ID is refused without external messaging
+    template: templates/scheduler-service-deployment.yaml
+    set:
+      messaging.external.authentication: entraId
+    asserts:
+      - failedTemplate:
+          errorPattern: "requires global.messaging.external.enabled: true"
+
+  - it: a broker URL in additionalEnv replaces the rendered one
+    template: templates/scheduler-service-deployment.yaml
+    set:
+      messaging.external:
+        enabled: true
+        host: ns.servicebus.windows.net
+        amqp:
+          port: 5671
+        brokerType: servicebus
+      additionalEnv.variables:
+        - name: BROKER_URL
+          value: amqps://other:5671
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_URL
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_URL
+            value: amqps://other:5671
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_TYPE
+            value: SERVICEBUS
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_USERNAME
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BROKER_PASSWORD
+          any: true
