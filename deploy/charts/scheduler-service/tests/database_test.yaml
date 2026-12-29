@@ -1,0 +1,109 @@
+suite: the database connection
+set:
+  global.database.pgBouncer.enabled: false
+  database.host: db.example.invalid
+  database.name: testdb
+tests:
+  - it: the credentials come from the Secret of the chart
+    template: templates/scheduler-service-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: scheduler-service-secret
+                key: dbUsername
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: scheduler-service-secret
+                key: dbPassword
+      - exists:
+          path: spec.template.metadata.annotations["checksum/config"]
+
+  - it: the chart creates no Secret when an existing one is named
+    template: templates/scheduler-service-secret.yaml
+    set:
+      existingSecret: external-scheduler
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: the credentials come from the existing Secret
+    template: templates/scheduler-service-deployment.yaml
+    set:
+      existingSecret: external-scheduler
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_USERNAME
+            valueFrom:
+              secretKeyRef:
+                name: external-scheduler
+                key: dbUsername
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_PASSWORD
+            valueFrom:
+              secretKeyRef:
+                name: external-scheduler
+                key: dbPassword
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/config"]
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_USERNAME
+          count: 1
+          any: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_PASSWORD
+          count: 1
+          any: true
+
+  - it: the name of the Secret the chart creates is refused, because an upgrade would remove that Secret
+    template: templates/scheduler-service-secret.yaml
+    set:
+      existingSecret: scheduler-service-secret
+    asserts:
+      - failedTemplate:
+          errorPattern: must differ from the chart-managed scheduler-service-secret
+
+  - it: without a socket timeout, the migrations have no connection of their own
+    template: templates/scheduler-service-deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_URL
+            value: jdbc:postgresql://db.example.invalid:5432/testdb?characterEncoding=UTF-8
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SPRING_LIQUIBASE_URL
+          any: true
+
+  - it: the socket timeout applies to the application and not to the migrations
+    template: templates/scheduler-service-deployment.yaml
+    set:
+      database.socketTimeoutSeconds: "45"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: JDBC_URL
+            value: jdbc:postgresql://db.example.invalid:5432/testdb?characterEncoding=UTF-8&socketTimeout=45
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SPRING_LIQUIBASE_URL
+            value: jdbc:postgresql://db.example.invalid:5432/testdb?characterEncoding=UTF-8&logServerErrorDetail=false&socketTimeout=0

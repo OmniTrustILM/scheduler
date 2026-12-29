@@ -65,3 +65,20 @@ Without `BROKER_AZURE_CREDENTIAL_TYPE`, the scheduler uses the client secret whe
 The scheduler connects to Azure Service Bus through Qpid failover, so a connection that Service Bus closes when its token expires reconnects with a new token. With AAD authentication, a new connection requests another token once the cached one is past half of its lifetime. With `managed-identity`, azure-identity keeps one token cache for all credentials, so that request can return the current token until azure-identity renews it: after half its lifetime when that exceeds two hours, and otherwise shortly before expiry. Unless `BROKER_URL` sets them, the scheduler adds the Qpid options `failover.maxReconnectAttempts`, `failover.startupMaxReconnectAttempts`, `failover.maxReconnectDelay`, `jms.sendTimeout` and `jms.requestTimeout`. They allow 20 reconnect attempts at most 10 seconds apart, one attempt for a connection that has never connected, and 15 seconds for a send waiting for a reconnect, which Qpid checks every few seconds. When connection attempts are slow, recovery and a waiting send take longer than these values. RabbitMQ connections do not use failover.
 
 With either broker, a job message that fails to send is sent again up to two more times, after 1 and then 2 seconds. When the last attempt fails, the scheduler logs the job name and that fire of the job does not reach Core. A message can reach Core twice when the connection fails while it is being sent, because the broker may already have received it when the scheduler or Qpid failover sends it again.
+
+## Helm chart
+
+The Helm chart `scheduler-service` is in [`deploy/charts/scheduler-service`](deploy/charts/scheduler-service) and is published to `oci://hub.omnitrustregistry.com/ilm-helm/scheduler-service`. Its [README](deploy/charts/scheduler-service/README.md) describes the installation and the parameters.
+
+A push to `main` publishes the chart when it changed and its version ends in `-develop`. A pull request that changes the chart must have such a version, unless it is a release, see [Helm chart versioning](https://github.com/OmniTrustILM/.github/blob/main/CONTRIBUTING.md#helm-chart-versioning).
+
+## Release
+
+The image and the chart are released together, by one tag:
+
+1. Create a branch whose name starts with `release`, such as `release/1.4.0`. The chart test accepts a release version only from such a branch.
+2. Set the new version in `pom.xml` (`version`), in `deploy/charts/scheduler-service/Chart.yaml` (`version` and `appVersion`), in `deploy/charts/scheduler-service/values.yaml` (`image.tag`) and in the `image.tag` row of the chart's README.
+3. If the chart depends on a `-develop` version of `messaging-rabbitmq`, release that chart first. Then set its released version in `Chart.yaml` and run `helm dependency update deploy/charts/scheduler-service` to update `Chart.lock`. The chart test refuses a release version that depends on a development version.
+4. Merge the pull request and create the release with the tag `1.4.0` on the merge commit. The tag publishes the image and the chart.
+
+To release a change of the chart alone, remove only the `-develop` suffix from the chart's `version`, for example `1.4.0-1-develop` becomes `1.4.0-1`, in a pull request from a `release*` branch. Step 3 applies here too. Then tag the merge commit with that version. The tag also builds the image `1.4.0-1` from the same commit and moves the image tag `latest` to it, including application changes that are not released yet.
