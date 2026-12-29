@@ -8,11 +8,12 @@ on:
     tags:
       - '*'
 
-# One publisher at a time per ref; runs on different refs do not replace each other, so a
-# release tag is not dropped by a later push to main.
+# One publisher at a time per ref. Waiting runs queue instead of replacing each other, because
+# each run publishes only the charts its own push changed.
 concurrency:
   group: publish-chart-${{ github.ref }}
   cancel-in-progress: false
+  queue: max
 
 permissions:
   contents: read
