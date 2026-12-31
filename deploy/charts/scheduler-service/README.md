@@ -52,6 +52,8 @@ For upgrading the installation, update your configuration and run:
 helm upgrade --namespace ilm -f values.yaml ilm-scheduler-service oci://hub.omnitrustregistry.com/ilm-helm/scheduler-service
 ```
 
+This chart no longer has the values `autoscaling.minReplicas`, `autoscaling.maxReplicas` and `autoscaling.targetCPUUtilizationPercentage`. Nothing read them; remove them from your `values.yaml`.
+
 ### Uninstall
 
 You can use the `helm uninstall` command to uninstall the application:
@@ -128,6 +130,10 @@ The following values may be configured:
 | podLabels                                    | `{}`                        | Labels to be added to the pod                                                                                                                                                                                                                    |
 | podAnnotations                               | `{}`                        | Annotations to be added to the pod                                                                                                                                                                                                               |
 | podSecurityContext                           | `{}`                        | Pod security context                                                                                                                                                                                                                             |
+| nodeSelector                                 | `{}`                        | Node selector of the pod                                                                                                                                                                                                                         |
+| tolerations                                  | `[]`                        | Tolerations of the pod                                                                                                                                                                                                                           |
+| affinity                                     | `{}`                        | Affinity of the pod                                                                                                                                                                                                                              |
+| autoscaling.enabled                          | `false`                     | Leaves `replicas` out of the Deployment, so that an autoscaler of your own controls it. This chart does not render an autoscaler                                                                                                                 |
 | volumes.ephemeral.type                       | `memory`                    | Ephemeral volume type to be used                                                                                                                                                                                                                 |
 | volumes.ephemeral.sizeLimit                  | `"1Mi"`                     | Ephemeral volume size limit                                                                                                                                                                                                                      |
 | volumes.ephemeral.storageClassName           | `""`                        | Ephemeral volume storage class name for `storage` type                                                                                                                                                                                           |
